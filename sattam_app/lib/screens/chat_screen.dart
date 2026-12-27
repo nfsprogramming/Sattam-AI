@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_panel.dart';
 import '../services/supabase_service.dart';
+import '../widgets/ai_consent_dialog.dart';
 
 class ChatMessage {
   final String role;
@@ -151,6 +152,12 @@ class ChatScreenState extends State<ChatScreen> {
   Future<void> _sendMessage([String? quickText]) async {
     final text = quickText ?? _controller.text.trim();
     if ((text.isEmpty && _selectedImage == null) || _isLoading) return;
+
+    final consented = await ensureAiConsent(
+      context,
+      dataDescription: 'your chat message, up to 6 recent messages in this chat, and any attached image',
+    );
+    if (!consented || !mounted) return;
 
     if (_sessionId == null) {
       try {
@@ -368,7 +375,8 @@ class ChatScreenState extends State<ChatScreen> {
                     itemCount: snapshot.data!.length,
                     itemBuilder: (context, index) {
                       final session = snapshot.data![index];
-                      final isActive = session['id'] == _sessionId;
+                      final sessionId = session['id'].toString();
+                      final isActive = sessionId == _sessionId;
                       return ListTile(
                         leading: Icon(Icons.chat_bubble_outline_rounded, color: context.colors.textMuted, size: 20),
                         title: Text(
@@ -381,10 +389,53 @@ class ChatScreenState extends State<ChatScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        trailing: IconButton(
+                          icon: Icon(Icons.delete_outline_rounded, color: context.colors.sosRed, size: 20),
+                          tooltip: 'Delete chat',
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (dialogCtx) => AlertDialog(
+                                backgroundColor: dialogCtx.colors.surface,
+                                title: Text('Delete Chat?', style: AppTheme.font(color: dialogCtx.colors.textPrimary, fontWeight: FontWeight.bold)),
+                                content: Text(
+                                  'This will permanently delete this conversation and all its messages.',
+                                  style: AppTheme.font(color: dialogCtx.colors.textMuted),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dialogCtx, false),
+                                    child: Text('Cancel', style: AppTheme.font(color: dialogCtx.colors.textPrimary)),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(dialogCtx, true),
+                                    child: Text('Delete', style: AppTheme.font(color: dialogCtx.colors.sosRed, fontWeight: FontWeight.bold)),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true) return;
+                            try {
+                              await SupabaseService.deleteChatSession(sessionId);
+                              if (!mounted) return;
+                              if (isActive) {
+                                _startNewChat();
+                              } else {
+                                setState(() {});
+                              }
+                            } catch (_) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  const SnackBar(content: Text('Could not delete chat. Please try again.')),
+                                );
+                              }
+                            }
+                          },
+                        ),
                         tileColor: isActive ? context.colors.primary.withValues(alpha: 0.1) : Colors.transparent,
                         onTap: () {
                           Navigator.pop(context);
-                          _loadSession(session['id']);
+                          _loadSession(sessionId);
                         },
                       );
                     },

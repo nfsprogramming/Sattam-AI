@@ -57,12 +57,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=allow_credentials,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 _rate_buckets: dict[str, deque[float]] = defaultdict(deque)
 _failed_logins: dict[str, deque[float]] = defaultdict(deque)
 _rate_lock = Lock()
@@ -103,8 +104,8 @@ def _supabase_user_id(token: str) -> str | None:
                     _token_cache.clear()
                 _token_cache[key] = (time.monotonic() + 60, user_id)
             return user_id
-    except Exception:
-        logger.info("Supabase token check failed", exc_info=True)
+    except Exception as exc:
+        logger.info("Supabase token check failed: %s", type(exc).__name__)
         return None
 
 
@@ -206,8 +207,8 @@ if NVIDIA_API_KEY:
             timeout=120.0,
         )
         logger.info("NVIDIA NIM client initialized.")
-    except Exception:
-        logger.exception("Failed to initialize NVIDIA NIM client.")
+    except Exception as exc:
+        logger.error("Failed to initialize NVIDIA NIM client: %s", type(exc).__name__)
 
 # Hybrid search over the prebuilt index (see rag.py)
 db_dir = os.getenv("NUMPY_DB_DIR") or os.path.join(os.path.dirname(__file__), "..", "..", "datasets", "numpy_db")
@@ -215,8 +216,8 @@ index = None
 try:
     index = Index(db_dir)
     logger.info("Loaded %d legal text chunks.", len(index.docs))
-except Exception:
-    logger.exception("Legal knowledge base failed to load.")
+except Exception as exc:
+    logger.error("Legal knowledge base failed to load: %s", type(exc).__name__)
 
 
 _NUM_WORDS = {
@@ -526,8 +527,8 @@ def to_english(text: str) -> str:
             logger.warning("Rejected translation that added numbers not in input")
             return text
         return translated
-    except Exception:
-        logger.warning("Query translation failed", exc_info=True)
+    except Exception as exc:
+        logger.warning("Query translation failed: %s", type(exc).__name__)
         return text
 
 
@@ -645,10 +646,10 @@ def generate_stream(request: ChatRequest):
         yield _sse({"status": "Drafting answer…"})
         try:
             stream = nim_client.chat.completions.create(stream=True, **params)
-        except Exception:
+        except Exception as exc:
             if request.base64_image:
                 raise
-            logger.warning("Main model failed, trying the fallback", exc_info=True)
+            logger.warning("Main model failed (%s), trying the fallback", type(exc).__name__)
             yield _sse({"status": "Switching to backup model…"})
             stream = nim_client.chat.completions.create(stream=True, **{**params, "model": FALLBACK_MODEL})
         for chunk in stream:
@@ -661,8 +662,8 @@ def generate_stream(request: ChatRequest):
             if delta.content:
                 yield _sse({"token": delta.content})
         yield _sse({"done": True})
-    except Exception:
-        logger.exception("Error while answering")
+    except Exception as exc:
+        logger.error("Error while answering: %s", type(exc).__name__)
         yield _sse({"error": "Failed to generate response. Please try again."})
 
 
@@ -686,8 +687,8 @@ def chat_endpoint(request: ChatRequest):
         params = build_request(request, docs=docs)
         completion = nim_client.chat.completions.create(**params)
         return {"answer": completion.choices[0].message.content}
-    except Exception:
-        logger.exception("Chat error")
+    except Exception as exc:
+        logger.error("Chat error: %s", type(exc).__name__)
         raise HTTPException(502, "Failed to generate AI response.")
 
 
@@ -734,7 +735,116 @@ def generate_document_endpoint(req: DocumentRequest, background_tasks: Backgroun
             filename="Legal_Document.pdf",
             media_type="application/pdf",
         )
-    except Exception:
+    except Exception as exc:
         _cleanup_file(output_path)
-        logger.exception("Failed to generate legal PDF document")
+        logger.error("Failed to generate legal PDF document: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Failed to generate legal document.")
+
+
+def _storage_request(method: str, url: str, body: dict | None = None):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw = resp.read()
+        return json.loads(raw) if raw else None
+
+
+def _list_storage_files_recursive(bucket: str, prefix: str, *, page_size: int = 100, list_fn=None) -> list[str]:
+    """Recursively collect every object path under prefix, handling pagination and nested folders."""
+    if list_fn is None:
+        list_url = f"{SUPABASE_URL}/storage/v1/object/list/{bucket}"
+        list_fn = lambda p, limit, offset: _storage_request(
+            "POST",
+            list_url,
+            {"prefix": p, "limit": limit, "offset": offset, "sortBy": {"column": "name", "order": "asc"}},
+        ) or []
+
+    files: list[str] = []
+    folders: list[str] = [prefix.strip("/")]
+    while folders:
+        current = folders.pop()
+        offset = 0
+        while True:
+            page = list_fn(current, page_size, offset)
+            if not page:
+                break
+            for item in page:
+                name = item.get("name")
+                if not name:
+                    continue
+                full_path = f"{current}/{name}" if current else name
+                # Supabase returns folders with id=None (or metadata=None)
+                if item.get("id") is None or item.get("metadata") is None:
+                    folders.append(full_path)
+                else:
+                    files.append(full_path)
+            if len(page) < page_size:
+                break
+            offset += len(page)
+    return files
+
+
+def _delete_storage_prefix(
+    bucket: str,
+    prefix: str,
+    *,
+    page_size: int = 100,
+    list_fn=None,
+    remove_fn=None,
+) -> int:
+    """Collect all files first so deletions never shift pagination, then remove in batches.
+    Raises RuntimeError on partial failure so the caller aborts auth deletion and retries cleanly.
+    """
+    paths = _list_storage_files_recursive(bucket, prefix, page_size=page_size, list_fn=list_fn)
+    if not paths:
+        return 0
+    if remove_fn is None:
+        del_url = f"{SUPABASE_URL}/storage/v1/object/{bucket}"
+        remove_fn = lambda batch: _storage_request("DELETE", del_url, {"prefixes": batch})
+
+    deleted = 0
+    failed = 0
+    for i in range(0, len(paths), page_size):
+        batch = paths[i:i + page_size]
+        try:
+            remove_fn(batch)
+            deleted += len(batch)
+        except Exception as exc:
+            failed += len(batch)
+            logger.error("Storage delete batch failed: %s", type(exc).__name__)
+    if failed:
+        raise RuntimeError(f"Failed to remove {failed} stored file(s)")
+    return deleted
+
+
+def _delete_supabase_auth_user(user_id: str) -> None:
+    _storage_request("DELETE", f"{SUPABASE_URL}/auth/v1/admin/users/{user_id}")
+
+
+@app.delete("/account")
+def delete_account_endpoint(user_id: str = Depends(verify_user)):
+    """Delete ONLY the authenticated caller's evidence_files objects and auth.users row."""
+    if user_id == "server":
+        raise HTTPException(403, "Cannot delete a server token identity.")
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(503, "Account deletion is not configured on the server.")
+    try:
+        removed_files = _delete_storage_prefix("evidence_files", user_id)
+    except Exception as exc:
+        logger.error("Account storage cleanup failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Could not remove all stored files. Please retry account deletion.")
+    try:
+        _delete_supabase_auth_user(user_id)
+    except Exception as exc:
+        logger.error("Auth user deletion failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Stored files were removed, but account deletion failed. Please retry.")
+    return {"deleted": True, "storage_files_deleted": removed_files}

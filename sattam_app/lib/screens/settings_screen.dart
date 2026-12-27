@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart';
+import '../services/supabase_service.dart';
+import 'login_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -55,13 +57,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 16),
             _buildActionTile(
               title: 'Change Password',
-              subtitle: 'Update your account security',
+              subtitle: 'Send a password reset link to your email',
               icon: Icons.lock_reset_rounded,
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Password reset link sent to your email')),
-                );
-              },
+              onTap: () => _handleChangePassword(context),
             ),
             const SizedBox(height: 12),
             _buildActionTile(
@@ -190,29 +188,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _showDeleteConfirmation(BuildContext context) {
-    showDialog(
+  Future<void> _handleChangePassword(BuildContext context) async {
+    final email = SupabaseService.client.auth.currentUser?.email;
+    if (email == null || email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No email address found for this account.')),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: context.colors.surface,
-        title: Text('Delete Account?', style: AppTheme.font(color: context.colors.textPrimary, fontWeight: FontWeight.bold)),
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: dialogCtx.colors.surface,
+        title: Text('Reset Password?', style: AppTheme.font(color: dialogCtx.colors.textPrimary, fontWeight: FontWeight.bold)),
         content: Text(
-          'Are you sure you want to permanently delete your account? All your encrypted evidence will be lost forever. This action cannot be undone.',
-          style: AppTheme.font(color: context.colors.textMuted),
+          'Send a password reset email to $email?',
+          style: AppTheme.font(color: dialogCtx.colors.textMuted),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: AppTheme.font(color: context.colors.textPrimary)),
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text('Cancel', style: AppTheme.font(color: dialogCtx.colors.textPrimary)),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Account deletion requested. Please contact support.')),
-              );
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text('Send Email', style: AppTheme.font(color: dialogCtx.colors.primary, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await SupabaseService.sendPasswordResetEmail(email);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Password reset email sent to $email.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not send password reset email. Please try again.')),
+        );
+      }
+    }
+  }
+
+  void _showDeleteConfirmation(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: dialogCtx.colors.surface,
+        title: Text('Delete Account?', style: AppTheme.font(color: dialogCtx.colors.textPrimary, fontWeight: FontWeight.bold)),
+        content: Text(
+          'This permanently deletes your account, profile, cases, chats, notifications, consultations, '
+          'and all uploaded Evidence Locker files. This action cannot be undone.',
+          style: AppTheme.font(color: dialogCtx.colors.textMuted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text('Cancel', style: AppTheme.font(color: dialogCtx.colors.textPrimary)),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              final res = await SupabaseService.deleteAccount();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
+              if (res.ok) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (_) => false,
+                );
+              }
             },
-            child: Text('Delete', style: AppTheme.font(color: context.colors.sosRed, fontWeight: FontWeight.bold)),
+            child: Text('Delete', style: AppTheme.font(color: dialogCtx.colors.sosRed, fontWeight: FontWeight.bold)),
           ),
         ],
       ),

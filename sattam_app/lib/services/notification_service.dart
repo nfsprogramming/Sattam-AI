@@ -19,8 +19,8 @@ class NotificationService {
           .order('created_at', ascending: false);
 
       return (response as List).map((e) => AppNotification.fromJson(e)).toList();
-    } catch (e) {
-      debugPrint('Error fetching notifications: $e');
+    } catch (_) {
+      debugPrint('Failed to fetch notifications');
       return [];
     }
   }
@@ -33,8 +33,8 @@ class NotificationService {
           .update({'is_read': true})
           .eq('id', notificationId);
       return true;
-    } catch (e) {
-      debugPrint('Error marking notification as read: $e');
+    } catch (_) {
+      debugPrint('Failed to mark notification as read');
       return false;
     }
   }
@@ -50,8 +50,8 @@ class NotificationService {
           .update({'is_read': true})
           .eq('user_id', userId);
       return true;
-    } catch (e) {
-      debugPrint('Error marking all notifications as read: $e');
+    } catch (_) {
+      debugPrint('Failed to mark all notifications as read');
       return false;
     }
   }
@@ -64,8 +64,8 @@ class NotificationService {
           .delete()
           .eq('id', notificationId);
       return true;
-    } catch (e) {
-      debugPrint('Error deleting notification: $e');
+    } catch (_) {
+      debugPrint('Failed to delete notification');
       return false;
     }
   }

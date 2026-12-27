@@ -28,13 +28,22 @@ class _BookConsultationSheetState extends State<BookConsultationSheet> {
   Future<void> _handleBooking() async {
     if (_selectedDate == null || _selectedTime == null) return;
 
+    final lawyerId = widget.lawyer['id']?.toString().trim() ?? '';
+    final isVerified = widget.lawyer['status']?.toString() == 'verified';
+    if (lawyerId.isEmpty || !isVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Consultations are only available with verified lawyers.')),
+      );
+      return;
+    }
+
     setState(() => _isBooking = true);
     
     try {
       final client = SupabaseService.client;
       await client.from('consultations').insert({
         'user_id': client.auth.currentUser!.id,
-        'lawyer_id': widget.lawyer['id']?.toString(),
+        'lawyer_id': lawyerId,
         'lawyer_name': widget.lawyer['name']?.toString() ?? 'Lawyer',
         'preferred_date': _selectedDate!.toIso8601String().substring(0, 10),
         'time_slot': _selectedTime,

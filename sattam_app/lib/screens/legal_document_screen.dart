@@ -52,26 +52,38 @@ class LegalDocumentScreen extends StatelessWidget {
   String _getPrivacyPolicy() {
     return '''Privacy Policy
 
-Last Updated: July 2026
+Last Updated: December 2026
 
-1. Information We Collect
-We collect information you provide directly to us, such as when you create or modify your account, request legal services, contact customer support, or otherwise communicate with us. This information may include: name, email, phone number, encrypted legal documents, and voice recordings for AI processing.
+1. What Data SattamAI Stores
+• Account & Profile: Email address, sign-in provider details, name, and account role (stored in Supabase Auth and PostgreSQL).
+• Cases & Consultations: Case titles, status, descriptions, next hearing dates, and consultation request slots (stored in Supabase PostgreSQL).
+• Chats: Chat titles and message text stored in plain text in Supabase PostgreSQL (chat_sessions and messages) so you can view your history.
+• Evidence Locker: Uploaded file metadata (name, size, type, category, storage path) in Supabase PostgreSQL, and the files themselves in a private Supabase Storage bucket (evidence_files). Files are opened using temporary 1-hour signed URLs.
+• On Your Device: Language preference, onboarding status, AI-consent choice, Evidence Locker biometric toggle, failed-attempt lockout time, and a salted SHA-256 hash of your Evidence Locker PIN (stored in SharedPreferences). Generated legal PDFs are saved temporarily in the app cache directory.
 
-2. How We Use Your Information
-We use the information we collect about you to:
-• Provide, maintain, and improve SattamAI services.
-• Process and securely store your legal evidence.
-• Connect you with verified legal professionals in Tamil Nadu.
-• Send you technical notices, updates, security alerts, and support messages.
+2. Third-Party Services That Receive Your Data
+• Supabase (database, authentication, and private file storage): Stores your account, profile, cases, chats, notifications, consultation requests, lawyer applications, and uploaded evidence files.
+• Backend Host (Render, sattam-ai-qr4d.onrender.com, or a self-hosted server): Receives your chat messages, up to 6 recent messages in the active chat, optional attached images (JPEG/PNG/WEBP, up to 5 MB), legal PDF form fields (name, address, against, description), and your Supabase session token to verify sign-in. Temporary generated PDFs are deleted on the server after the response is sent.
+• NVIDIA NIM (integrate.api.nvidia.com): Receives your chat question, retrieved Indian statute snippets, up to 6 recent chat messages, optional attached image, non-English queries for translation, and legal PDF form fields to generate responses. NVIDIA's retention and model-improvement practices depend on the NVIDIA API plan in use. Free/trial API keys are governed by NVIDIA's API Trial Terms of Service, which allow de-identified data to be used to improve NVIDIA products and AI models and prohibit uploading confidential or sensitive personal data. Avoid entering sensitive personal details you do not want processed by an external AI provider.
+• Google (google_sign_in and google_fonts): Used for optional Google Sign-In authentication and fetching fonts over the internet (exposing standard network metadata such as IP address).
 
-3. Data Security and Evidence Locker
-Your data stored in the Evidence Locker is heavily encrypted using industry-standard AES-256 encryption. We utilize Row Level Security (RLS) to ensure that only you have access to your private documents. SattamAI does not have direct access to read your encrypted private evidence.
+SattamAI does not include analytics or crash-reporting SDKs and does not use your chats or evidence files to train its own models.
 
-4. AI Processing
-SattamAI utilizes advanced AI to analyze and summarize legal queries in Tamil and English. We do not use your private Evidence Locker documents to train our core foundational AI models without your explicit, opt-in consent.
+3. Access, Privacy & Security
+• Your chats, cases, notifications, consultations, and evidence files are private by default and enforced by Supabase Row Level Security (RLS) and private Storage rules. Other users and verified lawyers cannot read your chats, cases, or evidence files.
+• Storage relies on HTTPS/TLS in transit and provider-managed storage at rest. The Evidence Locker PIN and fingerprint check are local app-lock controls on your device — they are not end-to-end encryption.
+• Who on our team can access chats: Admin access to stored chats, cases, and uploaded files is held by [NAMES/ROLES] via the Supabase project dashboard or server-side service role key.
+
+4. Your Controls & Data Deletion
+• Before your first chat message or legal PDF request is sent to the AI provider, SattamAI asks for your consent.
+• SattamAI does not send emails, messages, or share your content externally without your confirmation.
+• Delete a chat: Open the Chats drawer in AI Chat and tap the delete icon on any conversation (deletes all messages in that chat).
+• Delete a case: Open My Cases and tap the delete icon on any case.
+• Delete an evidence file: Open the file in Evidence Locker and delete it (removes the stored file and metadata).
+• Delete your account: Go to Profile → Settings → Delete Account to permanently delete your account, stored evidence files, and associated database records, or submit a request via the web deletion request page.
 
 5. Contact Us
-If you have any questions about this Privacy Policy, please contact us at support@sattam.ai.
+If you have questions about privacy or want to request account deletion, contact us at [EMAIL].
 ''';
   }
 

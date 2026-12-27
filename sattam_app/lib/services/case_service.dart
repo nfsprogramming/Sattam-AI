@@ -35,7 +35,7 @@ class CaseService {
           'title': title,
           'description': description,
           'status': status,
-          'next_hearing_date': nextHearingDate?.toIso8601String(),
+          'next_hearing': nextHearingDate?.toIso8601String().substring(0, 10),
         })
         .select()
         .single();
@@ -51,7 +51,7 @@ class CaseService {
   }) async {
     final updates = <String, dynamic>{};
     if (status != null) updates['status'] = status;
-    if (nextHearingDate != null) updates['next_hearing_date'] = nextHearingDate.toIso8601String();
+    if (nextHearingDate != null) updates['next_hearing'] = nextHearingDate.toIso8601String().substring(0, 10);
 
     if (updates.isNotEmpty) {
       await _supabase.from('cases').update(updates).eq('id', caseId);

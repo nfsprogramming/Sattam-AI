@@ -182,6 +182,115 @@ class ApiTest(unittest.TestCase):
             finally:
                 api.index = old_idx
 
+    def test_delete_account_isolation_pagination_and_retry(self):
+        import logging
+
+        # 1. Requires authentication
+        self.assertEqual(self.client.delete("/account").status_code, 401)
+
+        api._supabase_user_id = lambda token: "user-a" if token == "jwt-a" else None
+        old_key = api.SUPABASE_SERVICE_ROLE_KEY
+        old_del_prefix = api._delete_storage_prefix
+        old_del_user = api._delete_supabase_auth_user
+        try:
+            # 2. Returns 503 when service role key is not configured
+            api.SUPABASE_SERVICE_ROLE_KEY = ""
+            self.assertEqual(
+                self.client.delete("/account", headers={"Authorization": "Bearer jwt-a"}).status_code,
+                503,
+            )
+
+            # 3. Cross-user isolation: even if body/query tries to target user-b, only user-a is deleted
+            api.SUPABASE_SERVICE_ROLE_KEY = "test-service-role"
+            called = {"prefixes": [], "users": []}
+            api._delete_storage_prefix = lambda bucket, prefix: (called["prefixes"].append((bucket, prefix)) or 2)
+            api._delete_supabase_auth_user = lambda uid: called["users"].append(uid)
+            res = self.client.delete(
+                "/account?user_id=user-b",
+                headers={"Authorization": "Bearer jwt-a"},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(called["prefixes"], [("evidence_files", "user-a")])
+            self.assertEqual(called["users"], ["user-a"])
+            self.assertEqual(res.json(), {"deleted": True, "storage_files_deleted": 2})
+
+            # 4. Partial storage failure returns 502 and does NOT delete auth user so retry finishes job
+            deleted_users = []
+            api._delete_supabase_auth_user = lambda uid: deleted_users.append(uid)
+            attempts = {"n": 0}
+
+            def flaky_delete(bucket, prefix):
+                attempts["n"] += 1
+                if attempts["n"] == 1:
+                    raise RuntimeError("partial failure")
+                return 1
+
+            api._delete_storage_prefix = flaky_delete
+            res1 = self.client.delete("/account", headers={"Authorization": "Bearer jwt-a"})
+            self.assertEqual(res1.status_code, 502)
+            self.assertEqual(deleted_users, [])
+            api._rate_buckets.clear()
+            res2 = self.client.delete("/account", headers={"Authorization": "Bearer jwt-a"})
+            self.assertEqual(res2.status_code, 200)
+            self.assertEqual(deleted_users, ["user-a"])
+
+            # 5. Recursive nested folders + multi-page listing + batch delete + retry
+            def fake_list(prefix, limit, offset):
+                if prefix == "user-a":
+                    if offset == 0:
+                        return [
+                            {"name": "f1.pdf", "id": "1", "metadata": {"size": 10}},
+                            {"name": "f2.pdf", "id": "2", "metadata": {"size": 10}},
+                        ]
+                    if offset == 2:
+                        return [{"name": "nested", "id": None, "metadata": None}]
+                elif prefix == "user-a/nested" and offset == 0:
+                    return [{"name": "f3.jpg", "id": "3", "metadata": {"size": 5}}]
+                return []
+
+            removed_batches = []
+            def fake_remove_fail_once(batch):
+                removed_batches.append(list(batch))
+                if len(removed_batches) == 2:
+                    raise RuntimeError("transient error")
+
+            with self.assertRaises(RuntimeError):
+                old_del_prefix(
+                    "evidence_files", "user-a", page_size=2,
+                    list_fn=fake_list, remove_fn=fake_remove_fail_once,
+                )
+            self.assertEqual(removed_batches, [["user-a/f1.pdf", "user-a/f2.pdf"], ["user-a/nested/f3.jpg"]])
+
+            # Retry deletes all remaining files cleanly
+            removed_retry = []
+            cnt = old_del_prefix(
+                "evidence_files", "user-a", page_size=2,
+                list_fn=fake_list, remove_fn=lambda b: removed_retry.extend(b),
+            )
+            self.assertEqual(cnt, 3)
+            self.assertEqual(sorted(removed_retry), ["user-a/f1.pdf", "user-a/f2.pdf", "user-a/nested/f3.jpg"])
+
+            # 6. Log hygiene: error path does NOT leak sensitive message content
+            old_nim = api.nim_client
+            class BoomNim:
+                class chat:
+                    class completions:
+                        @staticmethod
+                        def create(**kwargs):
+                            raise RuntimeError("SENSITIVE_MSG_XYZ should never be logged")
+            api.nim_client = BoomNim()
+            try:
+                with self.assertLogs("sattam_api", level=logging.WARNING) as cm:
+                    out = api.to_english("வணக்கம் SENSITIVE_MSG_XYZ")
+                self.assertEqual(out, "வணக்கம் SENSITIVE_MSG_XYZ")
+                self.assertFalse(any("SENSITIVE_MSG_XYZ" in rec for rec in cm.output))
+            finally:
+                api.nim_client = old_nim
+        finally:
+            api.SUPABASE_SERVICE_ROLE_KEY = old_key
+            api._delete_storage_prefix = old_del_prefix
+            api._delete_supabase_auth_user = old_del_user
+
     def test_eval_scorer_pdf_quirks_and_toc(self):
         from eval_score import has_substantive_section
         self.assertTrue(has_substantive_section("6[66. Computer related offences.–If any person", "66"))

@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -88,6 +90,62 @@ class SupabaseService {
       'next_hearing': ?nextHearing,
       'description': ?description,
     });
+  }
+
+  static Future<void> deleteCase(String caseId) async {
+    await client.from('cases').delete().eq('id', caseId);
+  }
+
+  static Future<void> deleteChatSession(String sessionId) async {
+    // Messages cascade-delete via FK messages.session_id -> chat_sessions.id
+    await client.from('chat_sessions').delete().eq('id', sessionId);
+  }
+
+  static Future<void> sendPasswordResetEmail(String email) async {
+    await client.auth.resetPasswordForEmail(email);
+  }
+
+  /// Calls the backend DELETE /account endpoint (deletes storage files first, then auth.users).
+  /// Clears local Evidence Locker PIN/consent prefs and signs out only after server success.
+  static Future<({bool ok, String message})> deleteAccount() async {
+    final token = client.auth.currentSession?.accessToken;
+    if (token == null) {
+      return (ok: false, message: 'Please sign in again before deleting your account.');
+    }
+    const apiBase = String.fromEnvironment(
+      'BACKEND_API_URL',
+      defaultValue: 'https://sattam-ai-qr4d.onrender.com',
+    );
+    try {
+      final resp = await http.delete(
+        Uri.parse('$apiBase/account'),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 45));
+      if (resp.statusCode != 200) {
+        return (
+          ok: false,
+          message: resp.statusCode == 503
+              ? 'Account deletion is not yet configured on the server. Please use the deletion request page or try later.'
+              : 'Could not finish deleting all account data. Please retry in a moment.',
+        );
+      }
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in [
+        'locker_pin',
+        'locker_pin_hash',
+        'locker_pin_salt',
+        'locker_failed_attempts',
+        'locker_lockout_until',
+        'locker_biometric_enabled',
+        'ai_provider_consent_v1',
+      ]) {
+        await prefs.remove(key);
+      }
+      await client.auth.signOut();
+      return (ok: true, message: 'Your account and stored data have been deleted.');
+    } catch (_) {
+      return (ok: false, message: 'Network error while deleting account. Nothing was signed out — please retry.');
+    }
   }
 
   // ==========================================

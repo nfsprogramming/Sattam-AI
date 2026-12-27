@@ -30,14 +30,14 @@ class _CasesScreenState extends State<CasesScreen> {
           _isLoading = false;
         });
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to load cases: $e'), backgroundColor: Colors.red),
-        );
+      } catch (e) {
+        if (mounted) {
+          setState(() => _isLoading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Failed to load cases. Please try again.'), backgroundColor: Colors.red),
+          );
+        }
       }
-    }
   }
 
   Future<void> _showAddCaseModal() async {
@@ -107,10 +107,10 @@ class _CasesScreenState extends State<CasesScreen> {
                         description: descriptionController.text.trim(),
                       );
                       _loadCases();
-                    } catch (e) {
+                    } catch (_) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Error adding case: $e'), backgroundColor: Colors.red),
+                          const SnackBar(content: Text('Could not save case. Please try again.'), backgroundColor: Colors.red),
                         );
                       }
                     }
@@ -180,6 +180,41 @@ class _CasesScreenState extends State<CasesScreen> {
     );
   }
 
+  Future<void> _confirmDeleteCase(Map<String, dynamic> caseData) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: dialogCtx.colors.surface,
+        title: Text('Delete Case?', style: AppTheme.font(color: dialogCtx.colors.textPrimary, fontWeight: FontWeight.bold)),
+        content: Text(
+          'This will permanently delete "${caseData['title']}". This action cannot be undone.',
+          style: AppTheme.font(color: dialogCtx.colors.textMuted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text('Cancel', style: AppTheme.font(color: dialogCtx.colors.textPrimary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text('Delete', style: AppTheme.font(color: dialogCtx.colors.sosRed, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await SupabaseService.deleteCase(caseData['id'].toString());
+      if (mounted) _loadCases();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not delete case. Please try again.'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Widget _buildCasesList() {
     return ListView.builder(
       padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 100),
@@ -198,7 +233,7 @@ class _CasesScreenState extends State<CasesScreen> {
             ),
             title: Text(
               caseData['title'],
-              style: AppTheme.font(color: Colors.white, fontWeight: FontWeight.bold),
+              style: AppTheme.font(color: context.colors.textPrimary, fontWeight: FontWeight.bold),
             ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,6 +253,11 @@ class _CasesScreenState extends State<CasesScreen> {
                   ),
                 ]
               ],
+            ),
+            trailing: IconButton(
+              icon: Icon(Icons.delete_outline_rounded, color: context.colors.sosRed),
+              tooltip: 'Delete case',
+              onPressed: () => _confirmDeleteCase(caseData),
             ),
           ),
         );

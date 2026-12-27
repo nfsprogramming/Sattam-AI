@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Request Account Deletion — SattamAI</title>
+  <style>
+    :root {
+      --bg: #FAF6F0;
+      --surface: #FFFFFF;
+      --burgundy: #4A1525;
+      --gold: #C89B3C;
+      --text: #22161A;
+      --muted: #66585C;
+      --border: #E6DDD3;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      background: var(--burgundy);
+      color: #FAF6F0;
+      padding: 20px 24px;
+    }
+    header h1 { margin: 0; font-size: 22px; }
+    main {
+      max-width: 720px;
+      margin: 28px auto;
+      padding: 0 20px 48px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    h2 { margin-top: 0; color: var(--burgundy); font-size: 18px; }
+    label { display: block; font-weight: 600; margin: 12px 0 6px; font-size: 14px; }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 15px;
+      font-family: inherit;
+    }
+    button {
+      margin-top: 16px;
+      background: var(--burgundy);
+      color: #FAF6F0;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 20px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .note { font-size: 13px; color: var(--muted); }
+    ul { padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>SattamAI — Account &amp; Data Deletion</h1>
+  </header>
+  <main>
+    <div class="card">
+      <h2>Option 1: Delete Immediately In the App</h2>
+      <p>Open SattamAI, sign in, go to <strong>Profile &rarr; Settings &rarr; Delete Account</strong>, and confirm. This permanently deletes your account and associated stored data via the SattamAI backend.</p>
+    </div>
+
+    <div class="card">
+      <h2>Option 2: Request Deletion by Email</h2>
+      <p>If you cannot access the app, prepare a deletion request email below. Clicking the button opens your own email client — nothing is sent automatically from this page.</p>
+      <form id="deleteForm">
+        <label for="email">Registered account email</label>
+        <input id="email" type="email" required placeholder="you@example.com" />
+        <label for="reason">Optional note</label>
+        <textarea id="reason" rows="3" placeholder="Please delete my SattamAI account and associated data."></textarea>
+        <button type="submit">Open Email Draft</button>
+      </form>
+      <p class="note">Recipient: <strong>[EMAIL]</strong>. We will verify ownership using your registered email before deleting the account.</p>
+    </div>
+
+    <div class="card">
+      <h2>What Gets Deleted</h2>
+      <ul>
+        <li>Your authentication account and profile (<code>profiles</code>)</li>
+        <li>Your saved cases (<code>cases</code>), consultations (<code>consultations</code>), and notifications (<code>notifications</code>)</li>
+        <li>All chat sessions and messages (<code>chat_sessions</code>, <code>messages</code>)</li>
+        <li>All Evidence Locker metadata (<code>evidence</code>) and uploaded files in private Supabase Storage (<code>evidence_files</code>)</li>
+        <li>Your lawyer application, if any (<code>lawyers</code>)</li>
+      </ul>
+      <p class="note">SattamAI does not use your chats for AI training. Operational or security logs held by third-party infrastructure providers (Supabase, Render, NVIDIA NIM, Google) are governed by each provider's own retention policies.</p>
+    </div>
+  </main>
+
+  <script>
+    document.getElementById('deleteForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var userEmail = document.getElementById('email').value.trim();
+      var note = document.getElementById('reason').value.trim();
+      var subject = encodeURIComponent('SattamAI Account Deletion Request');
+      var body = encodeURIComponent(
+        'Please permanently delete my SattamAI account and all associated data.\n\n' +
+        'Registered email: ' + userEmail + '\n' +
+        (note ? 'Note: ' + note + '\n' : '')
+      );
+      window.location.href = 'mailto:[EMAIL]?subject=' + subject + '&body=' + body;
+    });
+  </script>
+</body>
+</html>

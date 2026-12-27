@@ -1,4 +1,5 @@
 import '../services/supabase_service.dart';
+import '../widgets/ai_consent_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -77,6 +78,11 @@ class _GenerateDocumentScreenState extends State<GenerateDocumentScreen> {
                 _buildTextField('Against (Name/Department/Organization)', 'e.g. XYZ Company', _againstCtrl),
                 const SizedBox(height: 16),
                 _buildTextField('Brief Description', 'Describe your issue here...', _descCtrl, maxLines: 4),
+                const SizedBox(height: 12),
+                Text(
+                  'Submitted details are sent to NVIDIA NIM via the SattamAI backend to draft this PDF.',
+                  style: AppTheme.font(color: context.colors.textMuted, fontSize: 12),
+                ),
               ],
             ),
           ),
@@ -102,6 +108,11 @@ class _GenerateDocumentScreenState extends State<GenerateDocumentScreen> {
                       );
                       return;
                     }
+                    final consented = await ensureAiConsent(
+                      context,
+                      dataDescription: 'your name, address, opposing party name, and issue description',
+                    );
+                    if (!consented || !mounted) return;
                     
                     setState(() => _isGenerating = true);
                     try {

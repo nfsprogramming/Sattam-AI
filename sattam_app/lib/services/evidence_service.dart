@@ -130,19 +130,32 @@ class EvidenceService {
     }
   }
 
-  /// Delete a file from storage and database
+  /// Delete a file from storage first, then its DB row.
+  /// If storage deletion fails, the DB row is kept so a retry can finish cleanup.
   static Future<bool> deleteFile(EvidenceFile evidence) async {
     try {
       final storagePath = _extractStoragePath(evidence.fileUrl);
       if (storagePath != null && storagePath.isNotEmpty) {
-        await _client.storage.from(_bucketName).remove([storagePath]);
+        final removed = await _client.storage.from(_bucketName).remove([storagePath]);
+        // Only treat an explicit empty-error throw as failure; Supabase returns removed FileObjects.
+        if (removed.isEmpty) {
+          // Verify whether the object still exists before deleting the DB row.
+          final slash = storagePath.lastIndexOf('/');
+          final folder = slash == -1 ? '' : storagePath.substring(0, slash);
+          final name = slash == -1 ? storagePath : storagePath.substring(slash + 1);
+          final remaining = await _client.storage
+              .from(_bucketName)
+              .list(path: folder, searchOptions: SearchOptions(search: name, limit: 10));
+          if (remaining.any((o) => o.name == name)) {
+            return false;
+          }
+        }
       }
 
-      // Delete from DB
+      // Delete from DB only after storage file is removed (or confirmed absent)
       await _client.from(_tableName).delete().eq('id', evidence.id);
-      
       return true;
-    } catch (e) {
+    } catch (_) {
       return false;
     }
   }

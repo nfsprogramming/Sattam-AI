@@ -17,6 +17,7 @@ class _LawyersScreenState extends State<LawyersScreen> {
   List<Map<String, dynamic>> _allLawyers = [];
   List<Map<String, dynamic>> _filteredLawyers = [];
   bool _isLoading = true;
+  bool _hasError = false;
   int _selectedFilter = 0;
 
   final List<String> _filterKeys = [
@@ -41,26 +42,33 @@ class _LawyersScreenState extends State<LawyersScreen> {
   }
 
   Future<void> _fetchLawyers() async {
+    setState(() {
+      _isLoading = true;
+      _hasError = false;
+    });
     try {
       final dbLawyers = await SupabaseService.getVerifiedLawyers();
       if (mounted) {
         setState(() {
-          _allLawyers = dbLawyers.isNotEmpty ? dbLawyers : _getLawyers(context);
-          // Sort by rating by default
+          _allLawyers = dbLawyers
+              .where((l) => l['id'] != null && l['status'] == 'verified')
+              .toList();
+          // Sort by rating descending
           _allLawyers.sort((a, b) {
-            final ratingA = double.tryParse(a['rating'].toString()) ?? 0.0;
-            final ratingB = double.tryParse(b['rating'].toString()) ?? 0.0;
-            return ratingB.compareTo(ratingA); // Descending
+            final ratingA = double.tryParse(a['rating']?.toString() ?? '') ?? 0.0;
+            final ratingB = double.tryParse(b['rating']?.toString() ?? '') ?? 0.0;
+            return ratingB.compareTo(ratingA);
           });
           _filteredLawyers = List.from(_allLawyers);
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
-          _allLawyers = _getLawyers(context);
-          _filteredLawyers = List.from(_allLawyers);
+          _allLawyers = [];
+          _filteredLawyers = [];
+          _hasError = true;
           _isLoading = false;
         });
       }
@@ -99,39 +107,6 @@ class _LawyersScreenState extends State<LawyersScreen> {
       l10n.catFamilyLaw,
       l10n.catCivilLaw,
       l10n.catCorporateLaw
-    ];
-  }
-
-  List<Map<String, dynamic>> _getLawyers(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return [
-      {
-        'name': 'Adv. R. Karthik',
-        'rating': '4.8',
-        'reviews': '120',
-        'spec': l10n.catCriminalLaw,
-        'exp': '8 Years',
-        'dist': '1.2 km',
-        'loc': 'Coimbatore, Tamil Nadu',
-      },
-      {
-        'name': 'Adv. Priya Sharma',
-        'rating': '4.7',
-        'reviews': '98',
-        'spec': l10n.catFamilyLaw,
-        'exp': '6 Years',
-        'dist': '1.8 km',
-        'loc': 'Coimbatore, Tamil Nadu',
-      },
-      {
-        'name': 'Adv. M. Arjun',
-        'rating': '4.6',
-        'reviews': '76',
-        'spec': l10n.catCivilLaw,
-        'exp': '10 Years',
-        'dist': '2.1 km',
-        'loc': 'Coimbatore, Tamil Nadu',
-      },
     ];
   }
 
@@ -239,16 +214,71 @@ class _LawyersScreenState extends State<LawyersScreen> {
                   // Lawyer Cards
                   _isLoading
                       ? Center(child: CircularProgressIndicator(color: context.colors.primary))
-                      : _filteredLawyers.isEmpty
-                          ? Center(
-                              child: Text('No lawyers found.', style: AppTheme.font(color: context.colors.textMuted)),
+                      : _hasError
+                          ? _buildEmptyState(
+                              icon: Icons.cloud_off_rounded,
+                              title: 'Could not load verified lawyers',
+                              subtitle: 'Check your connection and try again.',
+                              actionLabel: 'Retry',
+                              onAction: _fetchLawyers,
                             )
-                          : _buildLawyerList(_filteredLawyers),
+                          : _filteredLawyers.isEmpty
+                              ? _buildEmptyState(
+                                  icon: Icons.gavel_rounded,
+                                  title: _allLawyers.isEmpty
+                                      ? 'No verified lawyers yet'
+                                      : 'No matching lawyers',
+                                  subtitle: _allLawyers.isEmpty
+                                      ? 'Consultations are only available with Bar Council–verified lawyers.'
+                                      : 'Try a different search term or category filter.',
+                                )
+                              : _buildLawyerList(_filteredLawyers),
                   const SizedBox(height: 100),
                 ],
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
+      child: Column(
+        children: [
+          Icon(icon, size: 52, color: context.colors.textMuted),
+          const SizedBox(height: 16),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: AppTheme.font(
+              color: context.colors.textPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: AppTheme.font(color: context.colors.textMuted, fontSize: 14),
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 20),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: context.colors.primary),
+              onPressed: onAction,
+              child: Text(actionLabel, style: const TextStyle(color: Colors.white)),
+            ),
+          ],
         ],
       ),
     );
@@ -268,8 +298,10 @@ class _LawyersScreenState extends State<LawyersScreen> {
   }
 
   Widget _buildLawyerCard(Map<String, dynamic> data) {
-    // Normalize data for the profile screen
+    // Normalize data for the profile screen (preserve id & status for verified-only booking)
     final normalizedData = {
+      'id': data['id'],
+      'status': data['status'],
       'name': data['name'] ?? 'Unknown',
       'image': data['image'] ?? 'https://ui-avatars.com/api/?name=${data['name']?.replaceAll(" ", "+") ?? "Lawyer"}&background=random',
       'rating': data['rating'] ?? 0.0,

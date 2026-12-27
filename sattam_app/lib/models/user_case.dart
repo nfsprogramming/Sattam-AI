@@ -24,8 +24,8 @@ class UserCase {
       title: json['title'] as String,
       description: json['description'] as String?,
       status: json['status'] as String,
-      nextHearingDate: json['next_hearing_date'] != null 
-          ? DateTime.parse(json['next_hearing_date'] as String) 
+      nextHearingDate: (json['next_hearing'] ?? json['next_hearing_date']) != null
+          ? DateTime.parse((json['next_hearing'] ?? json['next_hearing_date']) as String)
           : null,
       createdAt: DateTime.parse(json['created_at'] as String),
     );
@@ -38,7 +38,7 @@ class UserCase {
       'title': title,
       'description': description,
       'status': status,
-      'next_hearing_date': nextHearingDate?.toIso8601String(),
+      'next_hearing': nextHearingDate?.toIso8601String().substring(0, 10),
       'created_at': createdAt.toIso8601String(),
     };
   }
