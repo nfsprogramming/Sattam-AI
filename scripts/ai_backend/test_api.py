@@ -201,6 +201,7 @@ class ApiTest(unittest.TestCase):
             )
 
             # 3. Cross-user isolation: even if body/query tries to target user-b, only user-a is deleted
+            #    across BOTH evidence_files and judgment_files buckets
             api.SUPABASE_SERVICE_ROLE_KEY = "test-service-role"
             called = {"prefixes": [], "users": []}
             api._delete_storage_prefix = lambda bucket, prefix: (called["prefixes"].append((bucket, prefix)) or 2)
@@ -210,19 +211,24 @@ class ApiTest(unittest.TestCase):
                 headers={"Authorization": "Bearer jwt-a"},
             )
             self.assertEqual(res.status_code, 200)
-            self.assertEqual(called["prefixes"], [("evidence_files", "user-a")])
+            self.assertEqual(
+                called["prefixes"],
+                [("evidence_files", "user-a"), ("judgment_files", "user-a")],
+            )
             self.assertEqual(called["users"], ["user-a"])
-            self.assertEqual(res.json(), {"deleted": True, "storage_files_deleted": 2})
+            self.assertEqual(res.json(), {"deleted": True, "storage_files_deleted": 4})
 
-            # 4. Partial storage failure returns 502 and does NOT delete auth user so retry finishes job
+            # 4. Partial storage failure (e.g. judgment_files fails after evidence_files) returns 502
+            #    and does NOT delete auth user so retry finishes job
             deleted_users = []
             api._delete_supabase_auth_user = lambda uid: deleted_users.append(uid)
             attempts = {"n": 0}
 
             def flaky_delete(bucket, prefix):
-                attempts["n"] += 1
-                if attempts["n"] == 1:
-                    raise RuntimeError("partial failure")
+                if bucket == "judgment_files":
+                    attempts["n"] += 1
+                    if attempts["n"] == 1:
+                        raise RuntimeError("partial failure")
                 return 1
 
             api._delete_storage_prefix = flaky_delete

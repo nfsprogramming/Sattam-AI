@@ -22,6 +22,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from openai import OpenAI
 from pydantic import BaseModel, Field, field_validator
 
+from judgments import (
+    MAX_JUDGMENT_BYTES,
+    JudgmentExtractionError,
+    answer_judgment_question,
+    extract_judgment_pdf,
+    generate_overview,
+)
 from pdf_generator import create_pdf
 from rag import ACTS, Index
 
@@ -72,7 +79,8 @@ _rate_lock = Lock()
 @app.middleware("http")
 async def security_headers(request, call_next):
     length = request.headers.get("content-length")
-    if request.method == "POST" and length is not None and (not length.isdigit() or int(length) > 10_000_000):
+    max_body = 15_000_000 if request.url.path.startswith("/judgments/") else 10_000_000
+    if request.method == "POST" and length is not None and (not length.isdigit() or int(length) > max_body):
         return JSONResponse({"detail": "Request is too large."}, status_code=413)
     started = time.monotonic()
     response = await call_next(request)
@@ -830,18 +838,103 @@ def _delete_supabase_auth_user(user_id: str) -> None:
     _storage_request("DELETE", f"{SUPABASE_URL}/auth/v1/admin/users/{user_id}")
 
 
+class JudgmentExtractRequest(BaseModel):
+    base64_pdf: str = Field(..., min_length=8, max_length=14_500_000)
+
+
+class JudgmentParagraphIn(BaseModel):
+    page_num: int = Field(..., ge=1)
+    para_num: int = Field(..., ge=1)
+    doc_para_label: str | None = None
+    text: str = Field(..., min_length=1, max_length=20_000)
+
+
+class JudgmentOverviewRequest(BaseModel):
+    paragraphs: list[JudgmentParagraphIn] = Field(..., min_length=1, max_length=5000)
+
+
+class JudgmentAskRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+    paragraphs: list[JudgmentParagraphIn] = Field(..., min_length=1, max_length=5000)
+
+
+@app.post("/judgments/extract", dependencies=[Depends(verify_user)])
+def extract_judgment_endpoint(req: JudgmentExtractRequest):
+    """Validate and extract numbered pages/paragraphs from a text-based PDF. Never logs PDF content."""
+    try:
+        pdf_bytes = base64.b64decode(req.base64_pdf.strip(), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "Invalid PDF upload payload.")
+    if len(pdf_bytes) > MAX_JUDGMENT_BYTES:
+        raise HTTPException(413, f"PDF exceeds the {MAX_JUDGMENT_BYTES // (1024 * 1024)} MB size limit.")
+    try:
+        result = extract_judgment_pdf(pdf_bytes)
+    except JudgmentExtractionError as exc:
+        logger.info("Judgment extract rejected: code=%s", exc.code)
+        raise HTTPException(422, {"code": exc.code, "message": exc.message})
+    logger.info(
+        "Judgment extracted: pages=%d paragraphs=%d",
+        result["page_count"],
+        result["paragraph_count"],
+    )
+    return result
+
+
+@app.post("/judgments/overview", dependencies=[Depends(verify_user)])
+def judgment_overview_endpoint(req: JudgmentOverviewRequest):
+    """Summarize court/date/parties/issues/decision/reasoning with explicit unread coverage. Never logs text."""
+    if nim_client is None:
+        raise HTTPException(503, "AI service is not configured.")
+    paras = [p.model_dump() for p in req.paragraphs]
+    try:
+        res = generate_overview(nim_client, PRIMARY_MODEL, FALLBACK_MODEL, paras)
+    except Exception as exc:
+        logger.error("Judgment overview failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Failed to generate judgment overview.")
+    cov = res.get("coverage", {})
+    logger.info(
+        "Judgment overview generated: pages_read=%s/%s complete=%s",
+        cov.get("pages_read"),
+        cov.get("total_pages"),
+        cov.get("complete"),
+    )
+    return res
+
+
+@app.post("/judgments/ask", dependencies=[Depends(verify_user)])
+def judgment_ask_endpoint(req: JudgmentAskRequest):
+    """Answer a question strictly from judgment paragraphs with two-step citation verification. Never logs content."""
+    if nim_client is None:
+        raise HTTPException(503, "AI service is not configured.")
+    paras = [p.model_dump() for p in req.paragraphs]
+    try:
+        res = answer_judgment_question(nim_client, PRIMARY_MODEL, FALLBACK_MODEL, paras, req.question.strip())
+    except Exception as exc:
+        logger.error("Judgment QA failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Failed to answer question about this judgment.")
+    logger.info(
+        "Judgment QA answered: status=%s speaker=%s cites=%d",
+        res.get("status"),
+        res.get("speaker_type"),
+        len(res.get("citations") or []),
+    )
+    return res
+
+
 @app.delete("/account")
 def delete_account_endpoint(user_id: str = Depends(verify_user)):
-    """Delete ONLY the authenticated caller's evidence_files objects and auth.users row."""
+    """Delete ONLY the authenticated caller's evidence_files & judgment_files objects and auth.users row."""
     if user_id == "server":
         raise HTTPException(403, "Cannot delete a server token identity.")
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise HTTPException(503, "Account deletion is not configured on the server.")
-    try:
-        removed_files = _delete_storage_prefix("evidence_files", user_id)
-    except Exception as exc:
-        logger.error("Account storage cleanup failed: %s", type(exc).__name__)
-        raise HTTPException(502, "Could not remove all stored files. Please retry account deletion.")
+    removed_files = 0
+    for bucket in ("evidence_files", "judgment_files"):
+        try:
+            removed_files += _delete_storage_prefix(bucket, user_id)
+        except Exception as exc:
+            logger.error("Account storage cleanup failed (%s): %s", bucket, type(exc).__name__)
+            raise HTTPException(502, "Could not remove all stored files. Please retry account deletion.")
     try:
         _delete_supabase_auth_user(user_id)
     except Exception as exc:

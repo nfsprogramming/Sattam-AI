@@ -59,12 +59,13 @@ Last Updated: December 2026
 • Cases & Consultations: Case titles, status, descriptions, next hearing dates, and consultation request slots (stored in Supabase PostgreSQL).
 • Chats: Chat titles and message text stored in plain text in Supabase PostgreSQL (chat_sessions and messages) so you can view your history.
 • Evidence Locker: Uploaded file metadata (name, size, type, category, storage path) in Supabase PostgreSQL, and the files themselves in a private Supabase Storage bucket (evidence_files). Files are opened using temporary 1-hour signed URLs.
+• Judgment Q&A: Uploaded judgment PDFs are stored in a separate private Supabase Storage bucket (judgment_files). Extracted numbered paragraphs, overviews, Q&A answers, citations, and bookmarks are stored in Supabase PostgreSQL (judgments, judgment_paragraphs, judgment_qa).
 • On Your Device: Language preference, onboarding status, AI-consent choice, Evidence Locker biometric toggle, failed-attempt lockout time, and a salted SHA-256 hash of your Evidence Locker PIN (stored in SharedPreferences). Generated legal PDFs are saved temporarily in the app cache directory.
 
 2. Third-Party Services That Receive Your Data
 • Supabase (database, authentication, and private file storage): Stores your account, profile, cases, chats, notifications, consultation requests, lawyer applications, and uploaded evidence files.
 • Backend Host (Render, sattam-ai-qr4d.onrender.com, or a self-hosted server): Receives your chat messages, up to 6 recent messages in the active chat, optional attached images (JPEG/PNG/WEBP, up to 5 MB), legal PDF form fields (name, address, against, description), and your Supabase session token to verify sign-in. Temporary generated PDFs are deleted on the server after the response is sent.
-• NVIDIA NIM (integrate.api.nvidia.com): Receives your chat question, retrieved Indian statute snippets, up to 6 recent chat messages, optional attached image, non-English queries for translation, and legal PDF form fields to generate responses. NVIDIA's retention and model-improvement practices depend on the NVIDIA API plan in use. Free/trial API keys are governed by NVIDIA's API Trial Terms of Service, which allow de-identified data to be used to improve NVIDIA products and AI models and prohibit uploading confidential or sensitive personal data. Avoid entering sensitive personal details you do not want processed by an external AI provider.
+• NVIDIA NIM (integrate.api.nvidia.com): Receives your chat question, retrieved Indian statute snippets, up to 6 recent chat messages, optional attached image, non-English queries for translation, extracted judgment text and questions for Judgment Q&A (including automated quote-support verification), and legal PDF form fields to generate responses. NVIDIA's retention and model-improvement practices depend on the NVIDIA API plan in use. Free/trial API keys are governed by NVIDIA's API Trial Terms of Service, which allow de-identified data to be used to improve NVIDIA products and AI models and prohibit uploading confidential or sensitive personal data. Avoid entering sensitive personal details you do not want processed by an external AI provider.
 • Google (google_sign_in and google_fonts): Used for optional Google Sign-In authentication and fetching fonts over the internet (exposing standard network metadata such as IP address).
 
 SattamAI does not include analytics or crash-reporting SDKs and does not use your chats or evidence files to train its own models.
@@ -80,7 +81,8 @@ SattamAI does not include analytics or crash-reporting SDKs and does not use you
 • Delete a chat: Open the Chats drawer in AI Chat and tap the delete icon on any conversation (deletes all messages in that chat).
 • Delete a case: Open My Cases and tap the delete icon on any case.
 • Delete an evidence file: Open the file in Evidence Locker and delete it (removes the stored file and metadata).
-• Delete your account: Go to Profile → Settings → Delete Account to permanently delete your account, stored evidence files, and associated database records, or submit a request via the web deletion request page.
+• Delete a judgment or bookmarked answer: Open Ask AI About a Judgment → Saved to delete a judgment (removes its PDF file, extracted paragraphs, answers, and bookmarks) or delete/unbookmark individual answers.
+• Delete your account: Go to Profile → Settings → Delete Account to permanently delete your account, stored evidence and judgment files, and associated database records, or submit a request via the web deletion request page.
 
 5. Contact Us
 If you have questions about privacy or want to request account deletion, contact us at [EMAIL].

@@ -8,6 +8,7 @@ import '../services/law_service.dart';
 import 'act_list_screen.dart';
 import 'evidence_locker/locker_auth_screen.dart';
 import 'documents_screen.dart';
+import 'judgment_qa_screen.dart';
 import 'package:sattam_app/l10n/app_localizations.dart';
 import '../services/supabase_service.dart';
 import '../services/notification_service.dart';
@@ -76,8 +77,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       widget.onLawyersTap),
                 ]),
                 const SizedBox(height: 8),
-                _buildTile(context, Icons.picture_as_pdf_outlined, l10n.generateLegalDocuments, null,
-                    () => _open(const DocumentsScreen())),
+                _tileRow([
+                  _buildTile(context, Icons.picture_as_pdf_outlined, l10n.generateLegalDocuments, null,
+                      () => _open(const DocumentsScreen())),
+                  _buildTile(context, Icons.gavel_outlined, _t('Judgment', 'Judgment'), 'Ask PDF',
+                      () => _open(const JudgmentQaScreen())),
+                ]),
                 const SizedBox(height: 24),
                 _buildMyCasesSection(context, l10n),
                 const SizedBox(height: 24),
