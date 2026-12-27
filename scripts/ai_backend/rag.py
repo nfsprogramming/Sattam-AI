@@ -1,8 +1,10 @@
 """Hybrid legal search: meaning (vectors) + exact words (BM25) + section numbers."""
+import gc
 import json
 import math
 import os
 import re
+from array import array
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -45,26 +47,42 @@ class Index:
                 return json.load(f)
 
         self.docs, self.meta = load("documents.json"), load("metadata.json")
-        v = np.load(os.path.join(folder, "embeddings.npy")).astype("float32")
+        v = np.load(os.path.join(folder, "embeddings.npy"))
+        if v.dtype != np.float32:
+            v = v.astype("float32")
         if not len(v) == len(self.docs) == len(self.meta):
             raise ValueError("Index files do not match")
         names = os.path.join(os.path.dirname(__file__), "act_names.json")
         with open(names, encoding="utf-8") as f:
             self.names = json.load(f)
-        self.vectors = v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
-        if embed is None:
-            from fastembed import TextEmbedding
-            model = TextEmbedding(MODEL)
-            embed = lambda text: next(iter(model.embed([text])))
-        self.embed = embed
-        self.postings = defaultdict(list)
+        norms = np.linalg.norm(v, axis=1, keepdims=True)
+        norms += 1e-9
+        v /= norms
+        self.vectors = v
+        del norms
+        # Store postings as compact C arrays (6 bytes/entry vs ~112 bytes for Python tuples)
+        postings = {}
         lengths = []
         for i, doc in enumerate(self.docs):
             words = Counter(tokens(f"{self.name(self.meta[i])} {doc}"))
             lengths.append(sum(words.values()))
             for word, n in words.items():
-                self.postings[word].append((i, n))
+                pair = postings.get(word)
+                if pair is None:
+                    pair = (array("I"), array("H"))
+                    postings[word] = pair
+                pair[0].append(i)
+                pair[1].append(n if n < 65535 else 65535)
+        self.postings = postings
         self.lengths = np.array(lengths, dtype="float32")
+        del lengths
+        gc.collect()
+        if embed is None:
+            from fastembed import TextEmbedding
+            model = TextEmbedding(MODEL, threads=1)
+            embed = lambda text: next(iter(model.embed([text])))
+        self.embed = embed
+        gc.collect()
 
     def name(self, meta):
         return self.names.get(meta.get("file", ""), meta.get("file", "Unknown"))
@@ -73,9 +91,12 @@ class Index:
         scores = np.zeros(len(self.docs), dtype="float32")
         avg = self.lengths.mean() or 1
         for word in set(tokens(query)):
-            hits = self.postings.get(word, [])
-            idf = math.log(1 + (len(self.docs) - len(hits) + 0.5) / (len(hits) + 0.5))
-            for i, n in hits:
+            hits = self.postings.get(word)
+            if not hits:
+                continue
+            ids, cnts = hits
+            idf = math.log(1 + (len(self.docs) - len(ids) + 0.5) / (len(ids) + 0.5))
+            for i, n in zip(ids, cnts):
                 scores[i] += idf * n * 2.5 / (n + 1.5 * (0.25 + 0.75 * self.lengths[i] / avg))
         return scores
 
