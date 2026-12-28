@@ -17,7 +17,6 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
   late AnimationController _logoEntranceController;
   late AnimationController _textEntranceController;
   late AnimationController _breathingController;
-  late AnimationController _loadingController;
   
   late Animation<double> _logoFadeAnimation;
   late Animation<double> _logoScaleAnimation;
@@ -32,10 +31,10 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
   void initState() {
     super.initState();
 
-    // 1. Logo Entrance Animation (800ms)
+    // 1. Logo Entrance Animation (550ms)
     _logoEntranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 800),
+      duration: const Duration(milliseconds: 550),
     );
 
     _logoFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -46,10 +45,10 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
       CurvedAnimation(parent: _logoEntranceController, curve: Curves.easeOutCubic),
     );
 
-    // 2. Text Entrance Animation (700ms)
+    // 2. Text Entrance Animation (500ms)
     _textEntranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 700),
+      duration: const Duration(milliseconds: 500),
     );
 
     _titleFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -78,15 +77,9 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
       CurvedAnimation(parent: _breathingController, curve: Curves.easeInOutSine),
     );
 
-    // 4. Loading Bar Animation
-    _loadingController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat();
-
     // Start entrance animations
     _logoEntranceController.forward().then((_) {
-      _breathingController.repeat(reverse: true);
+      if (mounted) _breathingController.repeat(reverse: true);
     });
     
     // Start text entrance shortly after logo
@@ -94,32 +87,39 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
       if (mounted) _textEntranceController.forward();
     });
 
-    // Navigation logic
-    Future.delayed(const Duration(seconds: 4), () async {
-      if (mounted) {
-        final prefs = await SharedPreferences.getInstance();
-        final hasSeenOnboarding = prefs.getBool('has_seen_onboarding') ?? false;
-        final session = SupabaseService.client.auth.currentSession;
-        
-        Widget nextScreen;
-        if (!hasSeenOnboarding) {
-          nextScreen = const OnboardingScreen();
-        } else {
-          nextScreen = session != null ? const MainScreen() : const LoginScreen();
-        }
-        
-        if (mounted) {
-          Navigator.of(context).pushReplacement(
-            PageRouteBuilder(
-              pageBuilder: (_, _, _) => nextScreen,
-              transitionDuration: const Duration(milliseconds: 800),
-              transitionsBuilder: (_, anim, _, child) =>
-                  FadeTransition(opacity: anim, child: child),
-            ),
-          );
-        }
-      }
-    });
+    // Load prefs in parallel and navigate within a 2-second maximum wait
+    _navigateAfterSplash();
+  }
+
+  Future<void> _navigateAfterSplash() async {
+    bool hasSeenOnboarding = false;
+    final prefsFuture = SharedPreferences.getInstance()
+        .then((prefs) => prefs.getBool('has_seen_onboarding') ?? false)
+        .timeout(const Duration(seconds: 2), onTimeout: () => false);
+
+    final results = await Future.wait<Object>([
+      prefsFuture,
+      Future.delayed(const Duration(milliseconds: 1500), () => true),
+    ]).timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => [false, true],
+    );
+    hasSeenOnboarding = results[0] == true;
+    if (!mounted) return;
+
+    final session = SupabaseService.client.auth.currentSession;
+    final Widget nextScreen = !hasSeenOnboarding
+        ? const OnboardingScreen()
+        : (session != null ? const MainScreen() : const LoginScreen());
+
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        pageBuilder: (_, _, _) => nextScreen,
+        transitionDuration: const Duration(milliseconds: 350),
+        transitionsBuilder: (_, anim, _, child) =>
+            FadeTransition(opacity: anim, child: child),
+      ),
+    );
   }
 
   @override
@@ -127,7 +127,6 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
     _logoEntranceController.dispose();
     _textEntranceController.dispose();
     _breathingController.dispose();
-    _loadingController.dispose();
     super.dispose();
   }
 
@@ -277,49 +276,6 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 36),
-
-                  // Progress Indicator (Burgundy -> Gold)
-                  FadeTransition(
-                    opacity: _taglineFadeAnimation,
-                    child: SizedBox(
-                      width: 140,
-                      height: 4,
-                      child: Stack(
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: colors.borderStrong.withValues(alpha: 0.5),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          AnimatedBuilder(
-                            animation: _loadingController,
-                            builder: (context, child) {
-                              return Align(
-                                alignment: Alignment(-1.0 + (_loadingController.value * 2), 0),
-                                child: Container(
-                                  width: 68,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Colors.transparent,
-                                        colors.primaryContainer,
-                                        AppTheme.gold,
-                                        Colors.transparent,
-                                      ],
-                                      stops: const [0.0, 0.35, 0.75, 1.0],
-                                    ),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ],

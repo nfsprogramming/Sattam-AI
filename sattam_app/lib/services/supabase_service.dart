@@ -141,6 +141,7 @@ class SupabaseService {
         'locker_lockout_until',
         'locker_biometric_enabled',
         'ai_provider_consent_v1',
+        crossChatMemoryPrefKey,
       ]) {
         await prefs.remove(key);
       }
@@ -182,6 +183,65 @@ class SupabaseService {
         .eq('session_id', sessionId)
         .order('created_at', ascending: true);
     return List<Map<String, dynamic>>.from(response);
+  }
+
+  static const String crossChatMemoryPrefKey = 'cross_chat_memory_enabled';
+
+  /// Fetches brief user-only snippets from this user's own recent previous chats
+  /// (strictly scoped by RLS + explicit user_id filter). Returns [] on any error.
+  static Future<List<String>> getPreviousChatSnippets({
+    String? excludeSessionId,
+    int maxSessions = 5,
+    int maxMessagesPerSession = 3,
+  }) async {
+    final userId = client.auth.currentUser?.id;
+    if (userId == null) return const [];
+    try {
+      final rawSessions = await client
+          .from('chat_sessions')
+          .select('id, title')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false)
+          .limit(maxSessions + 1);
+      final sessions = List<Map<String, dynamic>>.from(rawSessions)
+          .where((s) => s['id']?.toString() != excludeSessionId)
+          .take(maxSessions)
+          .toList();
+      if (sessions.isEmpty) return const [];
+
+      final ids = sessions.map((s) => s['id'].toString()).toList();
+      final rawMsgs = await client
+          .from('messages')
+          .select('session_id, content')
+          .inFilter('session_id', ids)
+          .eq('role', 'user')
+          .order('created_at', ascending: false)
+          .limit(maxSessions * maxMessagesPerSession * 2);
+
+      final grouped = <String, List<String>>{};
+      for (final m in List<Map<String, dynamic>>.from(rawMsgs)) {
+        final sid = m['session_id']?.toString() ?? '';
+        final content = (m['content']?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (sid.isEmpty || content.isEmpty) continue;
+        final list = grouped.putIfAbsent(sid, () => <String>[]);
+        if (list.length < maxMessagesPerSession) {
+          list.add(content.length > 120 ? '${content.substring(0, 117)}...' : content);
+        }
+      }
+
+      final out = <String>[];
+      for (final s in sessions) {
+        final sid = s['id'].toString();
+        final msgs = grouped[sid];
+        if (msgs == null || msgs.isEmpty) continue;
+        final title = (s['title']?.toString() ?? 'Previous chat').trim();
+        final line = '$title: ${msgs.reversed.join(' | ')}';
+        out.add(line.length > 320 ? '${line.substring(0, 317)}...' : line);
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
   }
 
   static Future<void> saveMessage({

@@ -14,6 +14,27 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _notificationsEnabled = true;
+  bool _crossChatMemoryEnabled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+  }
+
+  Future<void> _loadPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _crossChatMemoryEnabled = prefs.getBool(SupabaseService.crossChatMemoryPrefKey) ?? true;
+    });
+  }
+
+  Future<void> _setCrossChatMemory(bool value) async {
+    setState(() => _crossChatMemoryEnabled = value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(SupabaseService.crossChatMemoryPrefKey, value);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +64,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.notifications_active_rounded,
               value: _notificationsEnabled,
               onChanged: (val) => setState(() => _notificationsEnabled = val),
+            ),
+            const SizedBox(height: 12),
+            _buildSwitchTile(
+              title: 'Remember Previous Chats',
+              subtitle: 'Carry brief context from your past chats into new ones',
+              icon: Icons.memory_rounded,
+              value: _crossChatMemoryEnabled,
+              onChanged: _setCrossChatMemory,
             ),
             const SizedBox(height: 12),
             _buildActionTile(

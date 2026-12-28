@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_panel.dart';
 import '../services/supabase_service.dart';
@@ -52,6 +53,8 @@ class ChatScreenState extends State<ChatScreen> {
   bool _cancelStream = false;
   http.Client? _activeClient;
   String? _sessionId;
+  List<String>? _previousChatsCache;
+  String? _previousChatsCacheSessionId;
 
   GlobalKey<AnimatedListState> _listKey = GlobalKey<AnimatedListState>();
 
@@ -114,6 +117,8 @@ class ChatScreenState extends State<ChatScreen> {
       final history = await SupabaseService.getMessages(sessionId);
       setState(() {
         _sessionId = sessionId;
+        _previousChatsCache = null;
+        _previousChatsCacheSessionId = null;
         _messages.clear();
         for (var msg in history) {
           _messages.add(ChatMessage(role: msg['role'], content: msg['content']));
@@ -133,6 +138,8 @@ class ChatScreenState extends State<ChatScreen> {
   void _startNewChat() {
     setState(() {
       _sessionId = null;
+      _previousChatsCache = null;
+      _previousChatsCacheSessionId = null;
       _messages.clear();
       _listKey = GlobalKey<AnimatedListState>();
     });
@@ -156,7 +163,9 @@ class ChatScreenState extends State<ChatScreen> {
     try {
       final consented = await ensureAiConsent(
         context,
-        dataDescription: 'your chat message, up to 6 recent messages in this chat, and any attached image',
+        dataDescription:
+            'your chat message, up to 50 recent messages in this chat, '
+            'brief notes from up to 5 previous chats (if enabled in Settings), and any attached image',
       );
       if (!consented || !mounted) return;
 
@@ -211,15 +220,29 @@ class ChatScreenState extends State<ChatScreen> {
         }
 
         final earlier = _messages.take(_messages.length - 2).where((m) => m.content.isNotEmpty).toList();
-        final historyList = earlier.skip(earlier.length > 6 ? earlier.length - 6 : 0).map((m) => {
+        final historyList = earlier.skip(earlier.length > 50 ? earlier.length - 50 : 0).map((m) => {
           'role': m.role == 'user' ? 'user' : 'assistant',
           'content': m.content,
         }).toList();
 
-        final requestBody = {
+        final requestBody = <String, dynamic>{
           'query': text,
           'history': historyList,
         };
+
+        final prefs = await SharedPreferences.getInstance();
+        final crossChatEnabled = prefs.getBool(SupabaseService.crossChatMemoryPrefKey) ?? true;
+        if (crossChatEnabled) {
+          if (_previousChatsCache == null || _previousChatsCacheSessionId != _sessionId) {
+            _previousChatsCache = await SupabaseService.getPreviousChatSnippets(
+              excludeSessionId: _sessionId,
+            ).timeout(const Duration(seconds: 4), onTimeout: () => const []);
+            _previousChatsCacheSessionId = _sessionId;
+          }
+          if (_previousChatsCache!.isNotEmpty) {
+            requestBody['previous_chats'] = _previousChatsCache;
+          }
+        }
         
         if (base64Image != null) {
           requestBody['base64_image'] = base64Image;
@@ -238,10 +261,20 @@ class ChatScreenState extends State<ChatScreen> {
         );
 
         if (streamedResponse.statusCode != 200) {
+          String errBody = '';
+          try {
+            errBody = await streamedResponse.stream.bytesToString().timeout(const Duration(seconds: 5));
+          } catch (_) {}
+          final isAppRateLimit = errBody.contains('Too many requests') || errBody.contains('Too many failed');
+          if (!mounted) return;
           setState(() {
+            aiMessage.status = null;
             aiMessage.content = switch (streamedResponse.statusCode) {
               401 => 'Your session has expired. Please sign in again.',
-              429 => 'Too many questions at once. Please wait a minute and try again.',
+              429 => isAppRateLimit
+                  ? 'Too many questions at once. Please wait a minute and try again.'
+                  : 'Sattam AI is waking up right now. Please wait 30–60 seconds and try again.',
+              502 || 503 => 'Sattam AI is waking up or temporarily unavailable. Please try again in a minute.',
               _ => 'Sattam AI is unavailable right now. Please try again shortly.',
             };
             aiMessage.isStreaming = false;
@@ -434,6 +467,8 @@ class ChatScreenState extends State<ChatScreen> {
                             try {
                               await SupabaseService.deleteChatSession(sessionId);
                               if (!mounted) return;
+                              _previousChatsCache = null;
+                              _previousChatsCacheSessionId = null;
                               if (isActive) {
                                 _startNewChat();
                               } else {

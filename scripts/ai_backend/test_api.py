@@ -318,6 +318,66 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(has_substantive_section("ARRANGEMENT OF SECTIONS 66. Computer related offences. 66C. Identity theft.", "66"))
         self.assertFalse(has_substantive_section("This refers to conduct under section 66 of the Act.", "66"))
 
+    def test_context_memory_window_and_older_notes(self):
+        history = []
+        for i in range(13):
+            history.append(api.ChatMessage(role="user", content=f"user turn {i} in Madurai"))
+            history.append(api.ChatMessage(role="assistant", content=f"assistant reply {i}"))
+        kept, notes = api._build_history_context(history)
+        self.assertEqual(len(kept), api.MAX_HISTORY_MESSAGES)
+        self.assertEqual(kept[0]["content"], "user turn 3 in Madurai")
+        self.assertEqual(kept[-1]["content"], "assistant reply 12")
+        self.assertIsNotNone(notes)
+        self.assertIn("user turn 0 in Madurai", notes)
+        self.assertIn("user turn 2 in Madurai", notes)
+        self.assertNotIn("assistant reply 0", notes)
+        self.assertNotIn("user turn 3 in Madurai", notes)
+
+        # Char budget trims older turns cleanly
+        big_history = [
+            api.ChatMessage(role="user", content="fact on 10 May 2024"),
+            api.ChatMessage(role="assistant", content="A" * 4000),
+            api.ChatMessage(role="assistant", content="B" * 4000),
+            api.ChatMessage(role="assistant", content="C" * 4000),
+            api.ChatMessage(role="assistant", content="D" * 4000),
+            api.ChatMessage(role="user", content="follow up"),
+        ]
+        kept_big, notes_big = api._build_history_context(big_history)
+        self.assertLessEqual(sum(len(m["content"]) for m in kept_big), api.MAX_HISTORY_CHARS)
+        self.assertEqual(kept_big[-1]["content"], "follow up")
+        self.assertIn("fact on 10 May 2024", notes_big)
+
+        # Retrieval query puts current query first, followed by last 2 user turns
+        req = api.ChatRequest(
+            query="Is it bailable?",
+            history=[
+                api.ChatMessage(role="user", content="turn 1"),
+                api.ChatMessage(role="user", content="turn 2"),
+                api.ChatMessage(role="assistant", content="ignored"),
+                api.ChatMessage(role="user", content="turn 3"),
+            ],
+        )
+        rq = api._retrieval_query_text(req)
+        self.assertEqual(rq, "Is it bailable? turn 2 turn 3")
+
+        # Cross-chat memory appears in system prompt ONLY, never in retrieval query
+        old_sys, old_idx = api.SYSTEM_PROMPT, api.index
+        try:
+            api.index = type("StubIdx", (), {"name": staticmethod(lambda m: m.get("file", "Law"))})()
+            cross_req = api.ChatRequest(
+                query="Can I file a complaint?",
+                previous_chats=["Salary Dispute: Employer in Chennai did not pay March salary.", "   ", "X" * 400],
+            )
+            self.assertEqual(api._retrieval_query_text(cross_req), "Can I file a complaint?")
+            built = api.build_request(cross_req, docs=[("Sample law text.", {"file": "BNS_2023.md", "page": 1})])
+            sys_msg = built["messages"][0]["content"]
+            self.assertIn("[FROM USER'S PREVIOUS CHATS]", sys_msg)
+            self.assertIn("Employer in Chennai did not pay March salary.", sys_msg)
+            block = api._format_previous_chats(["A" * 350] * 10)
+            self.assertLessEqual(sum(len(l) + 1 for l in block.splitlines()[2:]), api.MAX_PREVIOUS_CHAT_CHARS)
+        finally:
+            api.SYSTEM_PROMPT, api.index = old_sys, old_idx
+
 
 if __name__ == "__main__":
     unittest.main()
